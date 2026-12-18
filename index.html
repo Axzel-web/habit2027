@@ -123,6 +123,8 @@ tbody tr:hover td.today{background:var(--accdim)}
 @media (prefers-reduced-motion:reduce){*{animation:none!important}}
 @media(max-width:1050px){.top,.main,.lower{grid-template-columns:1fr}.rings{grid-template-columns:repeat(2,1fr)}}
 @media(max-width:560px){.wrap{padding:12px}.rings{grid-template-columns:1fr 1fr}.brand{grid-template-columns:1fr 1fr}.btn{padding:8px 10px}}
+.authf{display:flex;gap:8px;flex-wrap:wrap}.authf .fld{width:170px}
+[hidden]{display:none!important}
 </style>
 </head>
 <body>
@@ -137,12 +139,10 @@ tbody tr:hover td.today{background:var(--accdim)}
   </div>
 
   <div class="acct raised">
-    <img id="av" alt="" width="36" height="36" hidden>
-    <div class="who"><b id="whoName">Checking sign-in…</b><span class="note" id="dbstat" role="status">Connecting…</span></div>
+    <div class="who"><b id="whoName">Not signed in</b><span class="note" id="dbstat" role="status">Connecting…</span></div>
     <span class="dbp"><i class="dbdot" id="dbdot"></i><span id="dbLabel">Database offline</span></span>
-    <a class="btn pri" id="signin" href="https://claude.ai/login" target="_blank" rel="noopener noreferrer" hidden>Sign in</a>
-    <a class="btn" id="signout" href="https://claude.ai/logout" target="_blank" rel="noopener noreferrer" hidden>Log out</a>
-    <button class="btn" id="reloadBtn" hidden>Reload</button>
+    <div class="authf" id="authForm"><input class="fld" id="em" type="email" placeholder="Email" autocomplete="email" aria-label="Email"><input class="fld" id="pw" type="password" placeholder="Password (6+ characters)" autocomplete="current-password" aria-label="Password"><button class="btn pri" id="signin">Sign in</button><button class="btn" id="signup">Sign up</button></div>
+    <button class="btn" id="signout" hidden>Log out</button>
   </div>
   <div id="setup"></div>
 
@@ -165,7 +165,10 @@ tbody tr:hover td.today{background:var(--accdim)}
   </div>
 </div>
 
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.2/dist/umd/supabase.js"></script>
 <script>
+/* Paste your Supabase values here (Project Settings > API). Use the anon public key only. */
+const SUPABASE_URL="https://ngzddutguzivzeenbjgy.supabase.co",SUPABASE_KEY="sb_publishable_IQyTZFLRQRonHTgbLoP9OQ_V2MYDFuI";
 const MONTHS=["January","February","March","April","May","June","July","August","September","October","November","December"];
 const DOW=["Su","Mo","Tu","We","Th","Fr","Sa"];
 const $=id=>document.getElementById(id);
@@ -175,22 +178,34 @@ const esc=s=>String(s).replace(/&/g,"&amp;").replace(/"/g,"&quot;").replace(/</g
 const DEF={habits:["Drink 8 cups of water","10k steps","Morning stretch (30 min)","Workout","Eat 5 servings of veggies","No sugary drinks","Read 15 minutes","Meditate 10 minutes","Sleep before 11 PM","Track expenses","Plan tomorrow","Gratitude journal"],weekly:["Meal prep","Call family","Laundry","House cleaning","Grocery shopping","Budget review","Long walk"],monthly:["Doctor / dentist check","Back up files","Deep clean fridge","Review goals","Review subscriptions"],tasks:["Pay internet bill","Organize tax documents","Submit work report","Renew car insurance","Book family dinner"]};
 let S={y:now.getFullYear(),m:now.getMonth(),habits:[],weekly:[],monthly:[],tasks:[],checks:{}};
 const COLS=["habits","weekly","monthly","tasks"];
-let db=null,base="",ready=false,booting=true;
-const ok=()=>!booting&&(!db||ready);
+const sb=(window.supabase&&!SUPABASE_URL.startsWith("PASTE"))?window.supabase.createClient(SUPABASE_URL,SUPABASE_KEY):null;
+let user=null,ready=false,booting=true;
+const ok=()=>!booting&&!!user&&ready;
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
 const clone=o=>JSON.parse(JSON.stringify(o));
-function setStatus(t,bad){const e=$("dbstat");e.textContent=t;e.style.color=bad?"var(--danger)":"var(--mute)";$("dbdot").className="dbdot"+(bad?" bad":db&&ready?" on":"")}
-function showAccount(me){
-  const signed=!!(me&&me.id);
-  $("whoName").textContent=signed?(me.name||"Signed in"):"Guest";
-  if(me&&me.avatarUrl){$("av").src=me.avatarUrl;$("av").hidden=false}
-  $("signin").hidden=signed;$("signout").hidden=!signed;$("reloadBtn").hidden=signed;
-  $("dbLabel").textContent=signed&&db?"Database connected":"Database offline";
+function setStatus(t,bad){const e=$("dbstat");e.textContent=t;e.style.color=bad?"var(--danger)":"var(--mute)";$("dbdot").className="dbdot"+(bad?" bad":ready?" on":"")}
+const fail=e=>setStatus("Could not save: "+(e&&e.message||"unknown error"),1);
+const T=()=>sb.from("habit_docs");
+const row=(col,id,data)=>({user_id:user.id,col,id,data:clone(data)});
+function put(col,it){if(!ok())return;const{id,...r}=it;T().upsert(row(col,id,r)).then(({error})=>{if(error)fail(error)})}
+function drop(col,id){if(!ok())return;T().delete().match({user_id:user.id,col,id}).then(({error})=>{if(error)fail(error)})}
+function putChecks(k){k=k||key();if(!ok())return;T().upsert(row("checks",k,{h:S.checks[k]||{}})).then(({error})=>{if(error)fail(error)})}
+function showAccount(){
+  const s=!!user;
+  $("whoName").textContent=s?user.email:"Not signed in";
+  $("authForm").hidden=s;$("signout").hidden=!s;
+  $("dbLabel").textContent=s&&ready?"Database connected":"Database offline";
 }
-const fail=e=>setStatus("Could not save: "+(e&&(e.message||e.code)||"unknown error"),1);
-function put(col,it){if(!db||!ready)return;const{id,...r}=it;db.doc(base+col+"/"+id).set(clone(r)).catch(fail)}
-function drop(col,id){if(db&&ready)db.doc(base+col+"/"+id).delete().catch(fail)}
-function putChecks(k){k=k||key();if(db&&ready)db.doc(base+"checks/"+k).set({h:clone(S.checks[k]||{})}).catch(fail)}
+function clearData(){COLS.forEach(c=>S[c]=[]);S.checks={}}
+async function load(){
+  ready=false;setStatus("Loading your data…");
+  const{data,error}=await T().select("col,id,data").eq("user_id",user.id);
+  if(error){setStatus("Database error: "+error.message,1);return}
+  clearData();
+  data.forEach(r=>{if(r.col==="checks")S.checks[r.id]=clone(r.data.h||{});else if(S[r.col])S[r.col].push({id:r.id,...clone(r.data)})});
+  COLS.forEach(c=>S[c].sort((a,b)=>(a.o||0)-(b.o||0)));
+  ready=true;setStatus("Saved to your account.");showAccount();render();
+}
 const key=()=>S.y+"-"+S.m, dim=()=>new Date(S.y,S.m+1,0).getDate();
 const chk=()=>S.checks[key()]||(S.checks[key()]={});
 const days=h=>chk()[h.id]||(chk()[h.id]=[]);
@@ -264,8 +279,7 @@ function render(){
   $("weekly").innerHTML=list("weekly",S.weekly,(x,i)=>`<div class="wk">${[0,1,2,3,4].map(w=>`<input type="checkbox" class="sw" style="--wc:${wcv(w)}" data-w="${i}:${w}" ${x.w[mk(w)]?"checked":""} aria-label="Week ${w+1}">`).join("")}</div>`,wkP);
   $("monthly").innerHTML=list("monthly",S.monthly,(x,i)=>`<input type="checkbox" class="sw" data-m="${i}" ${x.d[key()]?"checked":""} aria-label="Done">`,moP);
   $("tasks").innerHTML=list("tasks",S.tasks,(x,i)=>`<input type="checkbox" class="sw" data-t="${i}" ${x.d[key()]?"checked":""} aria-label="Done">`,tkP);
-  if(!db&&!booting)try{localStorage.setItem("habit-tracker-v2",JSON.stringify(S))}catch(e){}
-  let old=null;try{old=localStorage.getItem("habit-tracker-v1")}catch(e){}
+  let old=null;try{old=localStorage.getItem("habit-tracker-v2")}catch(e){}
   const empty=!S.habits.length&&!S.weekly.length&&!S.monthly.length&&!S.tasks.length;
   $("setup").innerHTML=empty&&ok()?`<div class="card raised" style="margin-bottom:20px"><b>Start your tracker</b><div class="note">Your habits are empty. Add a starter set, or add your own below.</div><div class="add"><button class="btn pri" data-act="starter">Add starter habits</button>${old?'<button class="btn" data-act="import">Import saved data from this browser</button>':""}</div></div>`:"";
 }
@@ -289,7 +303,7 @@ function starter(){
   render();
 }
 function importOld(){
-  let o=null;try{o=JSON.parse(localStorage.getItem("habit-tracker-v1"))}catch(e){}
+  let o=null;try{o=JSON.parse(localStorage.getItem("habit-tracker-v2"))}catch(e){}
   if(!o)return;
   const map={};let n=Date.now();
   (o.habits||[]).forEach(h=>{const it={id:uid(),n:h.n,g:h.g||0,o:n++};map[h.id]=it.id;S.habits.push(it);put("habits",it)});
@@ -338,29 +352,33 @@ $("sample").onclick=()=>{
   S.habits.forEach((hb,i)=>{const p=.45+((i*37)%50)/100;chk()[hb.id]=[];for(let d=1;d<=last;d++)if(rnd()<p)chk()[hb.id].push(d)});
   putChecks();render();
 };
+async function auth(mode){
+  if(!sb)return;
+  const email=$("em").value.trim(),password=$("pw").value;
+  if(!email||password.length<6){setStatus("Enter your email and a password of at least 6 characters.",1);return}
+  setStatus(mode==="up"?"Creating account…":"Signing in…");
+  const r=mode==="up"?await sb.auth.signUp({email,password}):await sb.auth.signInWithPassword({email,password});
+  if(r.error){setStatus(r.error.message,1);return}
+  if(mode==="up"&&!r.data.session)setStatus("Account created. Check your email to confirm it, then sign in.");
+}
+$("signin").onclick=()=>auth("in");
+$("signup").onclick=()=>auth("up");
+$("pw").addEventListener("keydown",e=>{if(e.key==="Enter")auth("in")});
+$("signout").onclick=async()=>{if(sb)await sb.auth.signOut()};
 async function init(){
   render();
-  let me=null;
-  try{const u=await window.claude?.use("user");me=u?await u.me():null;db=await window.claude?.use("db")}catch(e){db=null}
-  const uidv=db&&me?me.id:null;
-  showAccount(me);
-  if(!uidv){db=null;booting=false;document.querySelector(".acct").hidden=true;try{const l=JSON.parse(localStorage.getItem("habit-tracker-v2"));if(l)Object.assign(S,l)}catch(e){}render();return}
-  base="data/users/"+uidv+"/lists/";booting=false;setStatus("Loading your data…");render();
-  const need=new Set([...COLS,"checks"]);
-  const timer=setTimeout(()=>{if(!ready)setStatus("Can't reach the database yet. Showing the last saved copy; editing is paused.",1)},10000);
-  const done=(c,snap)=>{need.delete(c);if(snap.metadata.fromCache)need.add(c);if(!ready&&!need.size){ready=true;clearTimeout(timer);setStatus("Saved to your private database.")}};
-  const err=e=>setStatus("Database error: "+(e.message||e.code),1);
-  COLS.forEach(c=>db.collection(base+c).onSnapshot(snap=>{
-    S[c]=snap.docs.map(d=>({id:d.id,...clone(d.data())})).sort((a,b)=>(a.o||0)-(b.o||0));
-    done(c,snap);render();
-  },err));
-  db.collection(base+"checks").onSnapshot(snap=>{
-    S.checks={};snap.docs.forEach(d=>{S.checks[d.id]=clone(d.data().h||{})});
-    done("checks",snap);render();
-  },err);
+  if(!sb){booting=false;setStatus("Setup needed: paste your Supabase URL and anon key at the top of the script (see README).",1);showAccount();render();return}
+  const{data}=await sb.auth.getSession();
+  user=(data.session&&data.session.user)||null;booting=false;
+  sb.auth.onAuthStateChange((ev,session)=>{
+    const u=(session&&session.user)||null;
+    if((u&&u.id)===(user&&user.id))return;
+    user=u;
+    setTimeout(()=>{if(user)load();else{ready=false;clearData();setStatus("Signed out.");showAccount();render()}},0);
+  });
+  showAccount();
+  if(user)await load();else{setStatus("Sign in to see your habits.");render()}
 }
-$("signout").onclick=()=>{$("reloadBtn").hidden=false;setStatus("Finish logging out in the new tab, then press Reload.")};
-$("reloadBtn").onclick=()=>location.reload();
 init();
 </script>
 </body>
